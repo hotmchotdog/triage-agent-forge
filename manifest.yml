@@ -1,0 +1,230 @@
+# Triage Agent — Forge app for Codegeist 2026
+#
+# Category: Apps for Software Teams
+# Bonus prizes targeted: Best Agents (rovo:agent + rovo:skill + action)
+#                     Best MCP (rovo:mcp)
+#
+# IMPORTANT — read before deploy:
+# - `app.id` below is a PLACEHOLDER. Run `forge create` (or `forge register`)
+#   after the Atlassian account exists; the CLI fills in the real app id.
+#   Do NOT invent an id.
+# - `rovo:agentConnector` is INTENTIONALLY NOT included. It integrates a
+#   remote agent hosted on external infrastructure via the A2A 1.0 protocol
+#   (official Rovo Agent Connector docs). The Codegeist bonus rules do NOT
+#   require it: a Forge app with the `rovo:agent` module, or reusable
+#   `rovo:skill` + `action` modules, qualifies for Best Agents.
+# - `app.rovo` metadata: added 2026-11-25 from the official manifest
+#   reference ("Rovo metadata" section): tag triage, description +
+#   keywords. Required from 5 Jan 2027 for apps defining `rovo:mcp` or
+#   `rovo:skill`; our submission deadline (22 Dec 2026) is before that
+#   date, but it is in place now so no 2027 deploy is blocked.
+# - Scopes are minimal (read-only) on purpose. `write:jira-work` and
+#   `storage:app` are Phase 2 additions, only when the "Apply triage"
+#   write action ships. See PLAN.md.
+# - Manifest size limit enforced by Forge: 200 KB. The agent prompt lives
+#   in a resource file (resource/agent/prompts/agent-prompt.txt) to keep
+#   this file small (official Rovo Agent docs, prompt-as-resource).
+
+modules:
+  # --- Rovo Agent (Best Agents) -------------------------------------------
+  rovo:agent:
+    - key: triage-agent
+      name: Triage Agent
+      description: A Rovo Agent that triages Jira issues with full context — it reads
+        the issue, related Confluence pages and team context, scores priority,
+        recommends an owner, and drafts a fix plan.
+      prompt: resource:agent-resource;prompts/agent-prompt.txt
+      conversationStarters:
+        - Triage the highest-priority open issues in this project
+        - Who should own this issue?
+        - Draft a fix plan for this issue
+      actions:
+        - get-issue-context
+        - score-issue
+        - suggest-assignee
+        - draft-fix-plan
+        - list-open-issues
+      skills:
+        - triage-playbook
+        - fix-drafter
+      followUpPrompt: >
+        Suggest one useful follow-up the user could ask next, based on what was
+        just done — for example reviewing the next highest-priority issue, or
+        asking for more detail on the recommended owner.
+
+  # --- Rovo Skills (reusable playbooks for the agent) ----------------------
+  rovo:skill:
+    - key: triage-playbook
+      source:
+        dir: skills/triage-playbook
+      dependencies:
+        tools:
+          - get-issue-context
+          - score-issue
+          - suggest-assignee
+    - key: fix-drafter
+      source:
+        dir: skills/fix-drafter
+      dependencies:
+        tools:
+          - get-issue-context
+          - draft-fix-plan
+
+  # --- Rovo MCP (Best MCP) — at most ONE rovo:mcp module per app ----------
+  # Tools are exposed to custom agents in Rovo Studio and, once a site/org
+  # admin enables external exposure, to third-party MCP-compatible clients
+  # at https://mcp.atlassian.com/forge/<appId> (official Rovo MCP docs).
+  rovo:mcp:
+    - key: triage-mcp
+      name: Triage MCP
+      tools:
+        - get-issue-context
+        - score-issue
+        - suggest-assignee
+        - draft-fix-plan
+        - list-open-issues
+
+  # --- Actions (executable operations used by the agent AND by MCP) --------
+  action:
+    - key: get-issue-context
+      name: Get issue context
+      function: getIssueContext
+      actionVerb: GET
+      description: >
+        Fetch a Jira issue plus related Confluence pages and team context, so
+        the agent can triage with evidence instead of guessing.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example PROJ-123.
+    - key: score-issue
+      name: Score issue priority
+      function: scoreIssue
+      actionVerb: GET
+      description: >
+        Score a Jira issue 0-100 and return a priority band with reasons. The
+        score is deterministic and explainable.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example PROJ-123.
+    - key: suggest-assignee
+      name: Suggest assignee
+      function: suggestAssignee
+      actionVerb: GET
+      description: >
+        Rank candidate owners for a Jira issue by component match, recent
+        similar work, and current open workload.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example PROJ-123.
+    - key: draft-fix-plan
+      name: Draft fix plan
+      function: draftFixPlan
+      actionVerb: GET
+      description: >
+        Draft a fix plan for a Jira issue: likely areas, ordered steps, tests to
+        run, and risks. File paths are only named when linked code or docs
+        actually mention them.
+      inputs:
+        issueKey:
+          title: Issue key
+          type: string
+          required: true
+          description: The Jira issue key, for example PROJ-123.
+    - key: list-open-issues
+      name: List open issues
+      function: listOpenIssues
+      actionVerb: GET
+      description: >
+        List open Jira issues in a project, newest or highest-priority first.
+      inputs:
+        projectKey:
+          title: Project key
+          type: string
+          required: true
+          description: The Jira project key, for example PROJ.
+        maxResults:
+          title: Max results
+          type: number
+          required: false
+          description: How many issues to return (default 20, max 50).
+
+  # --- Functions ------------------------------------------------------------
+  function:
+    - key: getIssueContext
+      handler: index.getIssueContext
+    - key: scoreIssue
+      handler: index.scoreIssue
+    - key: suggestAssignee
+      handler: index.suggestAssignee
+    - key: draftFixPlan
+      handler: index.draftFixPlan
+    - key: listOpenIssues
+      handler: index.listOpenIssues
+    # Resolver backing the Jira issue panel (UI Kit). Follows the official
+    # jira-issue-panel template pattern: `resolver.function` below refers
+    # to this function key, and `index.handler` is the Resolver instance
+    # exported from src/index.js.
+    - key: resolver
+      handler: index.handler
+
+  # --- Jira issue panel (visible surface for judges) ------------------------
+  jira:issuePanel:
+    - key: triage-panel
+      resource: main
+      resolver:
+        function: resolver
+      render: native
+      title: Triage summary
+      icon: https://developer.atlassian.com/platform/forge/images/icons/issue-panel-icon.svg
+
+resources:
+  - key: main
+    path: src/frontend/index.jsx
+  - key: agent-resource
+    path: resource/agent
+
+permissions:
+  scopes:
+    # Jira (read-only in v1)
+    - read:jira-work
+    - read:jira-user
+    # Confluence (read-only in v1)
+    - read:confluence-content.summary
+    - search:confluence
+    # Teamwork Graph (read-only; one scope per object type queried,
+    # including intermediate objects in a traversal — official
+    # "Call the Teamwork Graph API" tutorial)
+    - read:graph:user:atlassian
+    - read:graph:issue:jira
+    - read:graph:page:confluence
+    - read:graph:team:atlassian
+    # TODO (Phase 2, verify before adding): direct Bitbucket REST scopes.
+    # In v1, code context comes via Teamwork Graph external objects
+    # (repository / branch / commit / pull request are queryable per the
+    # official Teamwork Graph docs) and via Jira linked issues — NOT via
+    # a direct Bitbucket API call. Confirm the exact scope names on the
+    # official "Bitbucket Cloud scopes for Forge apps" page first.
+
+app:
+  id: ari:cloud:ecosystem::app/7c792d8e-e333-42cd-970f-6f6da42147e0
+  runtime:
+    name: nodejs24.x
+  # Rovo metadata (official manifest reference, "Rovo metadata" section):
+  # required from 5 Jan 2027 for apps defining rovo:skill or rovo:mcp.
+  # tag ≤8 chars, description ≤100 chars, keywords combined ≤50 chars.
+  rovo:
+    tag: triage
+    description: Triage Jira issues with full context, rank owners, draft fix plans
+    keywords:
+      - jira-triage
+      - triage
+      - fix-plan
