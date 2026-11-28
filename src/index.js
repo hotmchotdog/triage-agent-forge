@@ -236,4 +236,41 @@ resolver.define('getTriage', async (req) => {
   }
 });
 
+// --- Interactive panel resolvers (2.9.0) ------------------------------------
+// Back the two panel buttons in src/frontend/index.jsx. Both reuse the
+// existing read-only handlers above — no scoring logic is duplicated
+// here, and nothing writes to Jira.
+//   getAssignee -> suggestAssignee(): candidates come from REAL Jira
+//   data only (people who recently resolved issues in this project).
+//   In the Test Triage project all 3 issues are To Do and unassigned,
+//   so candidates is honestly empty — the panel says so instead of
+//   inventing a name (Alice/Bob only exist in unit tests).
+//   getFixPlan -> draftFixPlan(): steps built from the issue's own
+//   title/description plus related docs; no invented file paths.
+resolver.define('getAssignee', async (req) => {
+  const issueKey = String(req?.payload?.issueKey || '').trim().toUpperCase();
+  console.log(`[getAssignee] invoked issueKey=${issueKey || '(missing)'}`);
+  if (!issueKey) return { error: 'issueKey is required.' };
+  const result = await suggestAssignee({ issueKey });
+  if (result.error) {
+    console.error(`[getAssignee] failed issueKey=${issueKey}: ${result.error}`);
+  } else {
+    console.log(`[getAssignee] success issueKey=${issueKey} candidates=${(result.candidates || []).length}`);
+  }
+  return result;
+});
+
+resolver.define('getFixPlan', async (req) => {
+  const issueKey = String(req?.payload?.issueKey || '').trim().toUpperCase();
+  console.log(`[getFixPlan] invoked issueKey=${issueKey || '(missing)'}`);
+  if (!issueKey) return { error: 'issueKey is required.' };
+  const result = await draftFixPlan({ issueKey });
+  if (result.error) {
+    console.error(`[getFixPlan] failed issueKey=${issueKey}: ${result.error}`);
+  } else {
+    console.log(`[getFixPlan] success issueKey=${issueKey} steps=${(result.steps || []).length}`);
+  }
+  return result;
+});
+
 export const handler = resolver.getDefinitions();
