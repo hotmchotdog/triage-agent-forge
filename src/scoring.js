@@ -1,10 +1,11 @@
 /**
  * scoring.js — deterministic, explainable triage scoring.
  *
- * Pure functions only: no Atlassian API calls, no network, no dates
- * from the environment. Every score ships with its reasons, so the
- * agent can show its working instead of asking the user to trust a
- * black-box number.
+ * Pure functions only: no Atlassian API calls, no network. Scores are
+ * time-dependent — age and freshness are computed against "now" — so
+ * scoreIssue() takes an optional `now` (ms since epoch, default
+ * Date.now()); pass a fixed `now` in tests and demos to get a stable,
+ * reproducible score instead of one that drifts day by day.
  *
  * Unit-tested with Node's built-in test runner: `npm test`
  * (see tests/scoring.test.js). No test framework dependency.
@@ -63,16 +64,24 @@ const KEYWORD_CAP = 15;
 // Negated urgency: when any of these phrases appears, the 'urgent'
 // keyword does not count — 'Low urgency' / 'not urgent' must not
 // score as urgent. Checked against the same lower-cased text.
+// Negation is SCOPED, not global: the negated phrases are removed
+// first and 'urgent' is tested against what is left, so a genuine
+// urgent mention elsewhere in the text still counts —
+// 'Low urgency for docs, but URGENT: login is broken' scores urgent.
 const NEGATED_URGENT_PHRASES = ['low urgency', 'not urgent', 'no urgency', 'low priority'];
 
 // Match urgency keywords against lower-cased summary + description.
 // `pattern: null` entries are Chinese keywords, matched as substrings.
 function matchUrgencyKeywords(haystack) {
   const lowered = haystack.toLowerCase();
-  const urgentNegated = NEGATED_URGENT_PHRASES.some((p) => lowered.includes(p));
+  let textForUrgent = lowered;
+  for (const phrase of NEGATED_URGENT_PHRASES) {
+    textForUrgent = textForUrgent.split(phrase).join(' ');
+  }
   return URGENCY_KEYWORDS.filter(({ keyword, pattern }) => {
-    if (keyword === 'urgent' && urgentNegated) return false;
-    if (pattern) return pattern.test(lowered);
+    if (pattern) {
+      return keyword === 'urgent' ? pattern.test(textForUrgent) : pattern.test(lowered);
+    }
     return lowered.includes(keyword.toLowerCase());
   }).map(({ keyword }) => keyword);
 }
@@ -99,7 +108,7 @@ function extractText(value) {
 //   blast     15  linked issues, linked PRs, components touched
 //   freshness 15  recently updated issues get full points; stale ones lose
 //                 points so the queue does not surface abandoned work
-export function scoreIssue(issue) {
+export function scoreIssue(issue, now = Date.now()) {
   const reasons = [];
   let score = 0;
 
@@ -135,7 +144,7 @@ export function scoreIssue(issue) {
     reasons.push('No urgency keywords in summary/description.');
   }
   impact += typeBonus + keywordBonus;
-  const labels = (issue?.fields?.labels || []).map((l) => String(l).toLowerCase());
+  const labels = (Array.isArray(issue?.fields?.labels) ? issue.fields.labels : []).map((l) => String(l).toLowerCase());
   for (const { label, points } of IMPACT_LABELS) {
     if (labels.includes(label)) {
       impact += points;
@@ -145,16 +154,17 @@ export function scoreIssue(issue) {
   impact = Math.min(impact, 45);
   const impactPoints = (impact / 45) * 35;
   score += impactPoints;
-  reasons.push(`Priority ${priorityName || 'none'}: impact ${impactPoints.toFixed(1)}/35.`);
+  // The numeric breakdown lives in the structured `breakdown` field
+  // returned below, not in the reasons strings — the panel draws it
+  // as Score breakdown bars (3.0.0). Reasons keep only plain-language
+  // explanations (type / keywords / labels / warnings).
 
   // 2. Age (max 20): 0 days = 0, 30+ days = 20, linear in between.
   const created = issue?.fields?.created ? new Date(issue.fields.created) : null;
-  const ageDays = created && !Number.isNaN(created) ? (Date.now() - created.getTime()) / 86400000 : 0;
+  const ageDays = created && !Number.isNaN(created) ? (now - created.getTime()) / 86400000 : 0;
   const agePoints = Math.min(20, Math.max(0, (ageDays / 30) * 20));
   score += agePoints;
-  if (ageDays >= 30) reasons.push(`Open for ${Math.floor(ageDays)} days.`);
-  else if (ageDays >= 7) reasons.push(`Open for ${Math.floor(ageDays)} days.`);
-  else reasons.push(`Opened ${Math.floor(ageDays)} day(s) ago; age contributes ${agePoints.toFixed(1)}/20.`);
+  if (ageDays >= 7) reasons.push(`Open for ${Math.floor(ageDays)} days.`);
 
   // 3. Activity (max 15): comments + watchers, capped.
   const commentCount = issue?.fields?.comment?.total ?? issue?.fields?.comment?.comments?.length ?? 0;
@@ -162,7 +172,6 @@ export function scoreIssue(issue) {
   const activityPoints = Math.min(15, commentCount * 2 + Math.min(watcherCount, 5));
   score += activityPoints;
   if (commentCount >= 5) reasons.push(`${commentCount} comments — actively discussed.`);
-  else reasons.push(`Activity: ${commentCount} comment(s), ${watcherCount} watcher(s) — ${activityPoints}/15.`);
 
   // 4. Blast radius (max 15): linked issues + subtasks + components.
   const links = issue?.fields?.issuelinks?.length ?? 0;
@@ -171,26 +180,32 @@ export function scoreIssue(issue) {
   const blastPoints = Math.min(15, links * 3 + subtasks * 2 + components * 2);
   score += blastPoints;
   if (links > 0) reasons.push(`Linked to ${links} other issue(s).`);
-  else reasons.push(`Blast radius: ${links} link(s), ${subtasks} subtask(s), ${components} component(s) — ${blastPoints}/15.`);
 
   // 5. Freshness (max 15): updated in the last 7 days = full points,
   // decaying to 0 at 60 days without an update. Stale issues sink.
   const updated = issue?.fields?.updated ? new Date(issue.fields.updated) : null;
   const daysSinceUpdate =
-    updated && !Number.isNaN(updated) ? (Date.now() - updated.getTime()) / 86400000 : 60;
+    updated && !Number.isNaN(updated) ? (now - updated.getTime()) / 86400000 : 60;
   const freshnessPoints = Math.max(0, 15 - Math.max(0, daysSinceUpdate - 7) * (15 / 53));
   score += freshnessPoints;
   if (daysSinceUpdate > 60) reasons.push('No update for over 60 days — possibly abandoned.');
-  else reasons.push(`Updated ${Math.floor(daysSinceUpdate)} day(s) ago; freshness contributes ${freshnessPoints.toFixed(1)}/15.`);
 
   const total = Math.round(Math.min(100, Math.max(0, score)));
   const band = priorityBand(total);
-  // Guarantee: every score ships with an explainable breakdown, so the
-  // panel never renders an empty reasons list — even a brand-new,
-  // unlabelled, unlinked issue gets at least 3 reasons (type, keywords,
-  // and this breakdown, plus the priority line above).
-  reasons.push(`Total ${total}/100 — band ${band}.`);
-  return { score: total, band, reasons };
+  // The five component points ship as structured data (rounded to 1
+  // decimal) so the panel can draw the Score breakdown bars — the
+  // numbers no longer live inside the reasons strings. The weights
+  // and formula above are untouched; this only exposes what was
+  // already computed.
+  const round1 = (n) => Math.round(n * 10) / 10;
+  const breakdown = {
+    impact: round1(impactPoints),
+    age: round1(agePoints),
+    activity: round1(activityPoints),
+    blast: round1(blastPoints),
+    freshness: round1(freshnessPoints),
+  };
+  return { score: total, band, reasons, breakdown };
 }
 
 export function priorityBand(score) {
@@ -222,5 +237,5 @@ export function rankAssignees(candidates, issueComponents = []) {
       reasons.push(`${c.openIssues || 0} open issue(s) right now.`);
       return { ...c, score: total, reasons };
     })
-    .sort((a, b) => b.score - a.score || a.displayName.localeCompare(b.displayName));
+    .sort((a, b) => b.score - a.score || String(a.displayName || '').localeCompare(String(b.displayName || '')));
 }

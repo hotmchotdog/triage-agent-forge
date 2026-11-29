@@ -15,7 +15,7 @@
  */
 
 import ResolverModule from '@forge/resolver';
-import { fetchIssue, searchIssues, searchConfluencePages, queryTeamworkGraph } from './context.js';
+import { fetchIssue, searchIssues, searchConfluencePages } from './context.js';
 import { scoreIssue as computeScore, rankAssignees } from './scoring.js';
 
 // @forge/resolver 2.x is a CommonJS package (exports.default = Resolver)
@@ -40,10 +40,12 @@ function errorResult(error) {
 // --- get-issue-context ----------------------------------------------------
 // One call that gathers everything the agent needs to triage an issue:
 // the issue itself, related Confluence pages, and team context.
-export async function getIssueContext(payload) {
+export async function getIssueContext(payload, preFetchedIssue = null) {
   try {
     const issueKey = requireIssueKey(payload);
-    const issue = await fetchIssue(issueKey);
+    // draftFixPlan already fetched the issue — reuse it instead of a
+    // second identical GET (the panel + Rovo call this on every triage).
+    const issue = preFetchedIssue ?? (await fetchIssue(issueKey));
     const summary = issue?.fields?.summary || '';
     const keywords = summary.split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
     let confluencePages = [];
@@ -116,19 +118,23 @@ export async function suggestAssignee(payload) {
       }
       byAccount.set(assignee.accountId, entry);
     }
-    // Workload per candidate, capped at 5 JQL calls to stay fast.
+    // Workload per candidate, capped at 5 JQL calls. Run them in
+    // parallel — the sequential version waited ~5 round-trips on every
+    // suggest-assignee call. Each candidate still fails soft to 0.
     const candidates = [...byAccount.values()].slice(0, 5);
-    for (const candidate of candidates) {
-      try {
-        const open = await searchIssues(
-          `assignee = "${candidate.accountId}" AND statusCategory != Done`,
-          50,
-        );
-        candidate.openIssues = open.total ?? (open.issues || []).length;
-      } catch {
-        candidate.openIssues = 0;
-      }
-    }
+    await Promise.all(
+      candidates.map(async (candidate) => {
+        try {
+          const open = await searchIssues(
+            `assignee = "${candidate.accountId}" AND statusCategory != Done`,
+            50,
+          );
+          candidate.openIssues = open.total ?? (open.issues || []).length;
+        } catch {
+          candidate.openIssues = 0;
+        }
+      }),
+    );
     const ranked = rankAssignees(candidates, components);
     return { issueKey, projectKey, candidates: ranked };
   } catch (error) {
@@ -143,9 +149,10 @@ export async function suggestAssignee(payload) {
 export async function draftFixPlan(payload) {
   try {
     const issueKey = requireIssueKey(payload);
-    const context = await getIssueContext({ issueKey });
+    const issue = await fetchIssue(issueKey);
+    const context = await getIssueContext({ issueKey }, issue);
     if (context.error) return context;
-    const score = computeScore(await fetchIssue(issueKey));
+    const score = computeScore(issue);
     const linkedCode = (context.confluencePages || []).length > 0
       ? context.confluencePages.map((p) => p.title)
       : [];
@@ -183,6 +190,12 @@ export async function listOpenIssues(payload) {
   try {
     const projectKey = String(payload?.projectKey || '').trim().toUpperCase();
     if (!projectKey) throw new Error('projectKey is required, for example PROJ.');
+    // projectKey is interpolated into JQL — only a real Jira project
+    // key shape is accepted, so a crafted payload cannot break out of
+    // the quoted JQL string.
+    if (!/^[A-Z0-9]+$/.test(projectKey)) {
+      throw new Error(`projectKey "${projectKey}" is not a valid Jira project key, for example PROJ.`);
+    }
     const maxResults = Math.min(50, Math.max(1, Number(payload?.maxResults) || 20));
     const data = await searchIssues(
       `project = "${projectKey}" AND statusCategory != Done ORDER BY priority DESC, created ASC`,

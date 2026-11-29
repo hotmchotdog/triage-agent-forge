@@ -43,6 +43,26 @@
  *     the honest result is "暂无可推荐的负责人", never a made-up name.
  *   - 生成修复计划: steps built from the issue's own title and
  *     description; no invented file paths or links.
+ *
+ * SCORE BREAKDOWN (2026-11-28, v3.0.0, Gemini Scheme A): the score's
+ * "why" was eight lines of text, three of them repeating numbers
+ * already shown at the top. Now the five component points arrive as
+ * structured data (backend `breakdown` field) and render as five
+ * small bars under a "Score breakdown" heading, plus a four-pill band
+ * scale (P3/P2/P1/P0, current band coloured). Reasons are slimmed to
+ * the explanatory lines only (type / keywords / labels / warnings);
+ * the numeric rows and the Total line are gone from the backend and
+ * filtered here too, so a stale cached payload can never show them
+ * twice. Title moved to the very top (it used to sit under the
+ * progress bar). Buttons are full-width, stacked. The empty
+ * assignee state is a SectionMessage so it reads as designed, not
+ * as an error. Only components verified against the INSTALLED
+ * @forge/react 12.6.0 type declarations are used — SectionMessage
+ * (children | appearance | title) and Button `shouldFitContainer`
+ * were both checked in
+ * node_modules/@atlaskit/forge-react-types/dist/types/components/__generated__/;
+ * ProgressBar inside Inline is the one first-time combination here,
+ * to be confirmed by the browser retest.
  */
 
 import React, { useEffect, useState } from 'react';
@@ -56,6 +76,7 @@ import ForgeReconciler, {
   List,
   ListItem,
   Button,
+  SectionMessage,
   useProductContext,
 } from '@forge/react';
 import { invoke } from '@forge/bridge';
@@ -69,6 +90,32 @@ const BAND_APPEARANCE = {
   P2: 'inprogress',
   P3: 'default',
 };
+
+// Score breakdown rows (3.0.0): label + max points per component.
+// The values come from the backend `breakdown` field as numbers.
+const BREAKDOWN_ROWS = [
+  { key: 'impact', label: 'Impact', max: 35 },
+  { key: 'age', label: 'Age', max: 20 },
+  { key: 'activity', label: 'Activity', max: 15 },
+  { key: 'blast', label: 'Blast radius', max: 15 },
+  { key: 'freshness', label: 'Freshness', max: 15 },
+];
+
+// Band scale pills, low to high. The current band is shown in its
+// colour; the rest are neutral grey.
+const BAND_SCALE = [
+  { key: 'P3', label: 'P3-Low' },
+  { key: 'P2', label: 'P2-Medium' },
+  { key: 'P1', label: 'P1-High' },
+  { key: 'P0', label: 'P0-Critical' },
+];
+
+// Stale numeric breakdown rows the backend stopped emitting in 3.0.0
+// (impact X/35, "age/freshness contributes X/20", Activity/Blast
+// radius lines, Total line, Opened/Updated day lines). Dropped here
+// so an old cached payload can never duplicate the breakdown bars.
+const BREAKDOWN_REASON_PATTERN =
+  /impact \d+(\.\d+)?\/35|age contributes|freshness contributes|^Activity:|^Blast radius:|^Total \d+\/100|^Opened \d+ day\(s\) ago|^Updated \d+ day\(s\) ago/;
 
 const App = () => {
   const context = useProductContext();
@@ -117,7 +164,16 @@ const App = () => {
   // Defensive: never let a malformed resolver payload crash the render
   // into a blank panel (a render throw unmounts the whole UI Kit tree
   // with no error text). Coerce everything to safe primitives.
-  const reasons = Array.isArray(triage.reasons) ? triage.reasons : [];
+  // Fallback to the issue key: an empty summary renders an empty
+  // <Text> that collapses to nothing (SCRUM-1 reload / SCRUM-3).
+  const summaryText = String(triage.summary || triage.issueKey || issueKey);
+  // Reasons filter (belt and braces): the backend no longer emits the
+  // numeric breakdown rows or the Total line (3.0.0), but drop them
+  // here too so a stale cached payload can never show them twice —
+  // the numbers already live in the breakdown bars below.
+  const reasons = (Array.isArray(triage.reasons) ? triage.reasons : []).filter(
+    (r) => !BREAKDOWN_REASON_PATTERN.test(String(r)),
+  );
   const band = String(triage.band ?? 'Unknown');
   const score = Number(triage.score);
   const hasScore = Number.isFinite(score);
@@ -127,10 +183,20 @@ const App = () => {
   const barValue = hasScore ? Math.min(1, Math.max(0, score / 100)) : 0;
   const bandKey = band.slice(0, 2).toUpperCase();
   const lozengeAppearance = BAND_APPEARANCE[bandKey] || 'default';
+  // Score breakdown: five component points as structured data
+  // (3.0.0, backend `breakdown` field). If an old/stale payload has
+  // no breakdown, the section is hidden instead of guessing numbers.
+  const breakdown =
+    triage.breakdown && typeof triage.breakdown === 'object' ? triage.breakdown : null;
+  const breakdownValue = (key) => {
+    const v = Number(breakdown?.[key]);
+    return Number.isFinite(v) ? v : 0;
+  };
 
   return (
     <Stack space="space.200">
-      <Text>{String(triage.issueKey || issueKey)}</Text>
+      {/* Title first: the score below belongs to this issue. */}
+      <Heading size="small">{summaryText}</Heading>
       <Inline space="space.100" alignBlock="center">
         <Heading size="large">{scoreText}/100</Heading>
         <Lozenge appearance={lozengeAppearance}>{band}</Lozenge>
@@ -139,30 +205,66 @@ const App = () => {
         value={barValue}
         ariaLabel={`Triage score ${scoreText} out of 100, band ${band}`}
       />
-      {/* Fallback to the issue key: an empty summary renders an empty
-          <Text> that collapses to nothing (SCRUM-1 reload / SCRUM-3). */}
-      <Text>{String(triage.summary || triage.issueKey || issueKey)}</Text>
+      {breakdown && (
+        <Stack space="space.100">
+          <Heading size="small">Score breakdown</Heading>
+          {BREAKDOWN_ROWS.map((row) => {
+            const value = breakdownValue(row.key);
+            return (
+              <Inline key={row.key} space="space.100" alignBlock="center">
+                <Text>{row.label}</Text>
+                <ProgressBar
+                  value={Math.min(1, Math.max(0, value / row.max))}
+                  ariaLabel={`${row.label} contributes ${value.toFixed(1)} out of ${row.max}`}
+                />
+                <Text>
+                  {value.toFixed(1)}/{row.max}
+                </Text>
+              </Inline>
+            );
+          })}
+        </Stack>
+      )}
+      {/* Band scale: four pills, the current band in its colour, the
+          rest grey — shows where this score sits at a glance. */}
+      <Inline space="space.100" alignBlock="center">
+        {BAND_SCALE.map((b) => (
+          <Lozenge
+            key={b.label}
+            appearance={b.key === bandKey ? BAND_APPEARANCE[b.key] || 'default' : 'default'}
+          >
+            {b.label}
+          </Lozenge>
+        ))}
+      </Inline>
       <Heading size="small">Why this score</Heading>
       <List type="unordered">
         {reasons.map((reason, i) => (
           <ListItem key={i}>{String(reason)}</ListItem>
         ))}
       </List>
-      <Inline space="space.100" alignBlock="center">
-        <Button appearance="primary" onClick={loadAssignee} isDisabled={assigneeLoading}>
+      <Stack space="space.100">
+        <Button
+          appearance="primary"
+          onClick={loadAssignee}
+          isDisabled={assigneeLoading}
+          shouldFitContainer
+        >
           {assigneeLoading ? '正在查找负责人…' : '查看负责人推荐'}
         </Button>
-        <Button onClick={loadFixPlan} isDisabled={fixPlanLoading}>
+        <Button onClick={loadFixPlan} isDisabled={fixPlanLoading} shouldFitContainer>
           {fixPlanLoading ? '正在生成修复计划…' : '生成修复计划'}
         </Button>
-      </Inline>
+      </Stack>
       {assignee && (
         <Stack space="space.100">
           <Heading size="small">推荐负责人</Heading>
           {assignee.error ? (
             <Text>查不到负责人：{String(assignee.error)}</Text>
           ) : !Array.isArray(assignee.candidates) || assignee.candidates.length === 0 ? (
-            <Text>暂无可推荐的负责人（测试项目无真实用户）。</Text>
+            <SectionMessage appearance="information" title="暂无可推荐的负责人">
+              <Text>测试项目无真实用户。</Text>
+            </SectionMessage>
           ) : (
             <Stack space="space.100">
               <Text>

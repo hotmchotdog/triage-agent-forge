@@ -93,7 +93,55 @@ describe('scoreIssue', () => {
       }),
     );
     assert.ok(result.reasons.length >= 3, `expected >=3 reasons, got ${result.reasons.length}: ${result.reasons.join(' | ')}`);
-    assert.ok(result.reasons.some((r) => r.includes('Total')));
+    // The numeric breakdown no longer lives in the reasons strings
+    // (3.0.0) — it ships as the structured `breakdown` field.
+    assert.ok(result.breakdown && typeof result.breakdown.impact === 'number');
+  });
+
+  it('returns a breakdown with the five component points that sums to the score', () => {
+    const result = scoreIssue(
+      makeIssue({
+        issuetype: { name: 'Bug' },
+        summary: 'Login page crashes on Safari after password reset',
+        description: 'Safari shows a blank page, marked URGENT.',
+        created: new Date(Date.now() - 10 * 86400000).toISOString(),
+        comment: { total: 3 },
+        watches: { watchCount: 2 },
+        issuelinks: [{}],
+      }),
+    );
+    const b = result.breakdown;
+    assert.ok(b, 'breakdown must be present');
+    for (const key of ['impact', 'age', 'activity', 'blast', 'freshness']) {
+      assert.equal(typeof b[key], 'number', `breakdown.${key} must be a number`);
+      assert.ok(b[key] >= 0, `breakdown.${key} must not be negative`);
+    }
+    assert.ok(b.impact <= 35 && b.age <= 20 && b.activity <= 15 && b.blast <= 15 && b.freshness <= 15);
+    // Components are rounded to 1 decimal; the sum must land within
+    // rounding distance of the rounded total.
+    const sum = b.impact + b.age + b.activity + b.blast + b.freshness;
+    assert.ok(
+      Math.abs(sum - result.score) < 1,
+      `breakdown sum ${sum} should be within 1 of score ${result.score}`,
+    );
+  });
+
+  it('reasons contain no numeric breakdown rows or Total line', () => {
+    const result = scoreIssue(
+      makeIssue({
+        issuetype: { name: 'Bug' },
+        summary: 'Login page crashes on Safari after password reset',
+        description: 'Safari shows a blank page, marked URGENT.',
+      }),
+    );
+    assert.ok(
+      !result.reasons.some((r) => /\/35|\/20|\/15/.test(r)),
+      `no reason should carry a breakdown fraction: ${result.reasons.join(' | ')}`,
+    );
+    assert.ok(
+      !result.reasons.some((r) => r.startsWith('Total')),
+      `no Total line in reasons: ${result.reasons.join(' | ')}`,
+    );
   });
 
   it('a Bug with URGENT/crash/白屏 scores at least 10 more than the same Task', () => {
@@ -223,6 +271,44 @@ describe('scoreIssue', () => {
     );
     assert.ok(result.reasons.some((r) => r.startsWith('Keywords') && r.includes('crash')));
   });
+
+  it('is stable with a fixed `now`: same issue + same now = same score', () => {
+    const issue = makeIssue({ priority: { name: 'High' } });
+    const now = Date.parse('2026-11-28T12:00:00Z');
+    assert.equal(scoreIssue(issue, now).score, scoreIssue(issue, now).score);
+    // Age is real: the same issue scores higher 30 days later.
+    const later = scoreIssue(issue, now + 30 * 86400000);
+    assert.ok(later.score > scoreIssue(issue, now).score);
+  });
+
+  it("a genuine URGENT still counts when 'low urgency' appears elsewhere", () => {
+    const result = scoreIssue(
+      makeIssue({
+        summary: 'Low urgency for docs, but URGENT: login is broken',
+        description: '',
+      }),
+    );
+    assert.ok(result.reasons.some((r) => r.startsWith('Keywords') && r.includes('urgent')));
+    // And a purely negated mention still does not count.
+    const negated = scoreIssue(
+      makeIssue({ summary: 'Low urgency, update docs later', description: '' }),
+    );
+    assert.ok(!negated.reasons.some((r) => r.startsWith('Keywords')));
+  });
+
+  it('does not crash when labels is not an array', () => {
+    const result = scoreIssue(makeIssue({ labels: 'customer-facing' }));
+    assert.ok(result.score >= 0 && result.score <= 100);
+    assert.ok(Array.isArray(result.reasons));
+  });
+
+  it('scores a null/undefined issue without crashing', () => {
+    for (const bad of [null, undefined, {}]) {
+      const result = scoreIssue(bad);
+      assert.ok(result.score >= 0 && result.score <= 100);
+      assert.ok(result.reasons.length >= 3);
+    }
+  });
 });
 
 describe('rankAssignees', () => {
@@ -241,5 +327,17 @@ describe('rankAssignees', () => {
 
   it('returns an empty list when there are no candidates', () => {
     assert.deepEqual(rankAssignees([], ['API']), []);
+  });
+
+  it('does not crash sorting candidates with a missing displayName', () => {
+    const ranked = rankAssignees(
+      [
+        { accountId: 'a1', components: ['API'], recentSimilar: 1, openIssues: 2 },
+        { accountId: 'b2', displayName: 'Bo', components: [], recentSimilar: 0, openIssues: 0 },
+      ],
+      ['API'],
+    );
+    assert.equal(ranked.length, 2);
+    assert.ok(ranked.every((c) => typeof c.score === 'number'));
   });
 });

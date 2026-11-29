@@ -10,8 +10,9 @@
  * API VERIFICATION STATUS (see PLAN.md for the full table):
  * - GET /rest/api/3/issue/{key} — standard Jira Cloud REST API v3;
  *   Forge docs state only /rest/api/3 paths are supported by `forge lint`.
- * - POST /rest/api/3/search/jql — current Jira search endpoint. MUST be
- *   re-verified with `forge lint` + a live dev-site run before submission.
+ * - POST /rest/api/3/search/jql — current Jira search endpoint.
+ *   VERIFIED LIVE 2026-11-26 via the 2.9.0 panel test (see
+ *   searchIssues below). `forge lint` also passes on it.
  * - GET /wiki/rest/api/content/search?cql= — Confluence CQL search (v1).
  *   MUST be re-verified against the Confluence REST API docs on the dev
  *   site; v2 may be preferred. If it fails, fall back to Teamwork Graph
@@ -44,8 +45,11 @@ export async function fetchIssue(issueKey) {
 }
 
 // Search Jira issues with JQL. Returns the raw search response.
-// TODO-VERIFY: POST /rest/api/3/search/jql on the dev site before
-// submission (see header comment).
+// VERIFIED LIVE 2026-11-26: the 2.9.0 panel test clicked "查看负责人
+// 推荐" and reached the empty-candidates success branch (not an
+// error), which only happens when this POST returns —
+// suggestAssignee's searchIssues call succeeded on the dev site.
+// (Earlier TODO-VERIFY predates that test; kept here as the evidence.)
 export async function searchIssues(jql, maxResults = 20) {
   const response = await api.asUser().requestJira(route`/rest/api/3/search/jql`, {
     method: 'POST',
@@ -73,10 +77,16 @@ export async function searchIssues(jql, maxResults = 20) {
 
 // Search Confluence pages by CQL text search.
 // TODO-VERIFY: against the Confluence REST API docs on the dev site.
-// If the v1 CQL endpoint is unavailable, use a Teamwork Graph page
-// query instead — do not guess a v2 path.
+// NOT verified yet: getIssueContext swallows failures from this call
+// (try/catch -> []), so a broken CQL endpoint is invisible from the
+// panel — the fix-plan test rendered fine either way. Verify by
+// pointing a test issue summary at a real Confluence page title and
+// confirming relatedDocs is non-empty. If the v1 CQL endpoint is
+// unavailable, use a Teamwork Graph page query instead — do not
+// guess a v2 path.
 export async function searchConfluencePages(query, limit = 5) {
-  const cql = `text ~ "${query.replace(/"/g, '')}"`;
+  // Strip characters that would break out of the quoted CQL string.
+  const cql = `text ~ "${query.replace(/["\\\n\r]/g, ' ')}"`;
   const response = await api
     .asUser()
     .requestConfluence(route`/wiki/rest/api/content/search?cql=${encodeURIComponent(cql)}&limit=${limit}`, {
@@ -97,6 +107,12 @@ export async function searchConfluencePages(query, limit = 5) {
 // (https://teamwork-graph.atlassian.com/query-builder).
 // Returns { data, errors } or { data: null, errors } on failure —
 // Teamwork Graph is best-effort context, never a hard failure.
+//
+// STATUS (2026-11-28): DEAD CODE — nothing in src/index.js calls this
+// (getIssueContext returns a static note instead). The `echo` query in
+// testTeamworkGraphConnection() below has never executed anywhere.
+// Do NOT claim Teamwork Graph is verified: it needs a curated query
+// saved in Query Builder plus a Rovo-trial run to verify end to end.
 export async function queryTeamworkGraph(graphqlQuery, variables = {}) {
   try {
     const result = await api.asUser().requestTeamworkGraph(graphqlQuery, variables);
