@@ -38,10 +38,10 @@
  * and users felt there was nothing in it. Two buttons now call the
  * getAssignee / getFixPlan resolvers (src/index.js) and expand the
  * result inline — no navigation, no modal:
- *   - 查看负责人推荐: candidates come from real Jira data only. The
+ *   - View owner recommendation: candidates come from real Jira data only. The
  *     Test Triage project has no resolved issues and no assignees, so
- *     the honest result is "暂无可推荐的负责人", never a made-up name.
- *   - 生成修复计划: steps built from the issue's own title and
+ *     the honest result is "No owner to recommend", never a made-up name.
+ *   - Generate fix plan: steps built from the issue's own title and
  *     description; no invented file paths or links.
  *
  * SCORE BREAKDOWN (2026-11-28, v3.0.0, Gemini Scheme A): the score's
@@ -250,26 +250,26 @@ const App = () => {
           isDisabled={assigneeLoading}
           shouldFitContainer
         >
-          {assigneeLoading ? '正在查找负责人…' : '查看负责人推荐'}
+          {assigneeLoading ? 'Finding owner…' : 'View owner recommendation'}
         </Button>
         <Button onClick={loadFixPlan} isDisabled={fixPlanLoading} shouldFitContainer>
-          {fixPlanLoading ? '正在生成修复计划…' : '生成修复计划'}
+          {fixPlanLoading ? 'Generating fix plan…' : 'Generate fix plan'}
         </Button>
       </Stack>
       {assignee && (
         <Stack space="space.100">
-          <Heading size="small">推荐负责人</Heading>
+          <Heading size="small">Recommended owner</Heading>
           {assignee.error ? (
-            <Text>查不到负责人：{String(assignee.error)}</Text>
+            <Text>Could not load owner: {String(assignee.error)}</Text>
           ) : !Array.isArray(assignee.candidates) || assignee.candidates.length === 0 ? (
-            <SectionMessage appearance="information" title="暂无可推荐的负责人">
-              <Text>测试项目无真实用户。</Text>
+            <SectionMessage appearance="information" title="No owner to recommend">
+              <Text>No real users in this test project.</Text>
             </SectionMessage>
           ) : (
             <Stack space="space.100">
               <Text>
-                推荐 {String(assignee.candidates[0].displayName || '未知')}（
-                {String(Number(assignee.candidates[0].score) || 0)} 分）
+                Recommended {String(assignee.candidates[0].displayName || 'Unknown')} (
+                {String(Number(assignee.candidates[0].score) || 0)} points)
               </Text>
               <List type="unordered">
                 {(Array.isArray(assignee.candidates[0].reasons)
@@ -281,7 +281,7 @@ const App = () => {
               </List>
               {assignee.candidates.slice(1).map((c, i) => (
                 <Text key={i}>
-                  {String(c.displayName || '未知')} — {String(Number(c.score) || 0)} 分
+                  {String(c.displayName || 'Unknown')} — {String(Number(c.score) || 0)} points
                 </Text>
               ))}
             </Stack>
@@ -290,9 +290,9 @@ const App = () => {
       )}
       {fixPlan && (
         <Stack space="space.100">
-          <Heading size="small">修复计划</Heading>
+          <Heading size="small">Fix plan</Heading>
           {fixPlan.error ? (
-            <Text>生成不了修复计划：{String(fixPlan.error)}</Text>
+            <Text>Could not generate fix plan: {String(fixPlan.error)}</Text>
           ) : (
             <Stack space="space.100">
               <List type="ordered">
@@ -303,7 +303,7 @@ const App = () => {
                   ))}
               </List>
               {Array.isArray(fixPlan.likelyAreas) && fixPlan.likelyAreas.length > 0 && (
-                <Text>可能涉及：{fixPlan.likelyAreas.map(String).join('、')}</Text>
+                <Text>Likely areas: {fixPlan.likelyAreas.map(String).join(', ')}</Text>
               )}
             </Stack>
           )}

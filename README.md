@@ -19,7 +19,8 @@ drafts a fix plan. The same five tools are exposed externally through MCP.
   urgency keywords (+5 each, capped at +15, whole-word matched, negations
   such as "low urgency" / "not urgent" excluded). Keywords include
   `urgent`, `crash`, `blocking`, `blocker`, `white screen`, `blank page`,
-  `登录失败`, `白屏`.
+  plus Chinese keywords for login failure and white screen (also matched
+  as substrings).
 - **Rovo Agent** (`rovo:agent` + two `rovo:skill` playbooks) with five
   read-only tools, usable from Rovo Chat, `/ai`, and Automation:
   `get-issue-context`, `score-issue`, `suggest-assignee`,

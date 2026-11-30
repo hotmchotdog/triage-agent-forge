@@ -45,8 +45,8 @@ export async function fetchIssue(issueKey) {
 }
 
 // Search Jira issues with JQL. Returns the raw search response.
-// VERIFIED LIVE 2026-11-26: the 2.9.0 panel test clicked "查看负责人
-// 推荐" and reached the empty-candidates success branch (not an
+// VERIFIED LIVE 2026-11-26: the 2.9.0 panel test clicked "View owner
+// recommendation" and reached the empty-candidates success branch (not an
 // error), which only happens when this POST returns —
 // suggestAssignee's searchIssues call succeeded on the dev site.
 // (Earlier TODO-VERIFY predates that test; kept here as the evidence.)
