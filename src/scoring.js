@@ -12,14 +12,18 @@
  */
 
 // --- Priority mapping -----------------------------------------------------
-// Jira priority names -> base impact points (0-35). Unknown / missing
-// priority scores 15 (neutral) and is flagged in the reasons.
+// Jira priority names -> base impact points (0-45). Priority is the
+// human's explicit severity judgment, so it dominates Impact: Highest
+// / Critical alone fills the 45-point impact cap (i.e. the full 35
+// impact points), instead of being diluted by normalisation. Unknown /
+// missing priority scores 15 (neutral) and is flagged in the reasons.
 const PRIORITY_POINTS = {
-  Highest: 35,
-  High: 28,
-  Medium: 20,
-  Low: 10,
-  Lowest: 5,
+  Critical: 45,
+  Highest: 45,
+  High: 35,
+  Medium: 25,
+  Low: 12,
+  Lowest: 6,
 };
 
 // Labels that signal real-world impact. Matched case-insensitively.
@@ -112,14 +116,19 @@ export function scoreIssue(issue, now = Date.now()) {
   const reasons = [];
   let score = 0;
 
-  // 1. Impact (max 35 + up to 10 label bonus, capped at 45 total here,
-  //    then normalised so impact contributes at most 35 to the total).
+  // 1. Impact (max 45 here, then normalised so impact contributes at
+  //    most 35 to the total). Priority dominates: Highest / Critical
+  //    alone fills the 45-point cap, so a Highest issue can never be
+  //    dragged down to P2 by staleness alone.
   const priorityName = issue?.fields?.priority?.name || null;
   let impact = PRIORITY_POINTS[priorityName] ?? 15;
   if (priorityName && !(priorityName in PRIORITY_POINTS)) {
     reasons.push(`Unknown priority "${priorityName}", treated as neutral.`);
   }
   if (!priorityName) reasons.push('No priority set; treated as neutral.');
+  if (priorityName && priorityName in PRIORITY_POINTS) {
+    reasons.push(`Priority "${priorityName}" adds ${PRIORITY_POINTS[priorityName]} impact points.`);
+  }
   // Issue type + urgency keywords: the only signal left when the
   // project has no Priority field (team-managed projects).
   const issueType = issue?.fields?.issuetype?.name || null;

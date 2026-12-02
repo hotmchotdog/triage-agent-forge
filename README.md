@@ -30,20 +30,16 @@ drafts a fix plan. The same five tools are exposed externally through MCP.
   for external MCP clients (exposure must be enabled by a site admin under
   Admin → Connected apps).
 
-## Verified status (2026-11-26)
+## Verified status (2026-12-02)
 
-- Version **2.7.0**, deployed to **development and production**.
-- Unit tests: **18/18 passing** (`npm test`, Node built-in runner).
+- Version **2.12.0**, deployed to **development (Forge 2.12.0) and production (Forge 2.4.0)**.
+- Unit tests: **29/29 passing** (`npm test`, Node built-in runner).
 - `forge lint`: no issues.
-- Live panel verified on a test site (`sbcseee.atlassian.net`, project
-  Test Triage): SCRUM-1 **51/100 P2-Medium**, SCRUM-2 **32/100 P3-Low**,
-  SCRUM-3 **32/100 P3-Low**, each with 8 scored reasons and a summary.
-  The 19-point gap between the Safari login bug and the routine tasks is
-  the triage working as intended.
-- The five tools are verified at the definition, code, and local-logic
-  level; `score-issue` is additionally proven end-to-end through the live
-  panel (same code path). Rovo Chat end-to-end verification is pending a
-  Premium trial on the test site.
+- Jira Priority now dominates Impact: Highest and Critical map to 45 points, so a Highest-priority issue can no longer score as low as P2 (MOBL-37: 55 P2 → 61 P1 after the fix).
+- Live panel verified on a test site (`sbcseee.atlassian.net`, project Test Triage, 19 open issues): SCRUM-4 **82/100 P0-Critical**, six P1 (66–79), five P2 (42–55), seven P3 (24–38). SCRUM-26 still proves negation works ("Low urgency" scores no urgency keywords).
+- Rovo Chat verified end-to-end on the Forge demo site (`one-atlas-fzur.atlassian.net`, MOBL project): the Triage Agent answered all three prompts — triage (top issue MOBL-37 **61/100 P1-High**), owner recommendation (Mitch Davis), and a 5-step fix plan. Tools invoked: List open issues, Get issue context, Score issue priority.
+- MCP verified end-to-end with a real MCP client (MCP Inspector + Atlassian OAuth): all 5 tools called successfully; `score-issue` on SCRUM-4 returned **82 P0**, matching the panel. Tool names carry the `_development` suffix on the dev install; production serves `_production`.
+- Not verified: CQL-based Confluence lookup (`get-issue-context` returns no related pages on the test data). Teamwork Graph is not implemented.
 
 ## Install
 

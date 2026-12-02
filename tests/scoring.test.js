@@ -309,6 +309,57 @@ describe('scoreIssue', () => {
       assert.ok(result.reasons.length >= 3);
     }
   });
+
+  it('a stale Highest-priority issue still scores P1 (>= 60), never P2', () => {
+    // MOBL-37 shape: Highest, old, stale, almost no activity. Impact
+    // alone is now 35 and age 20, so a single comment + a single link
+    // is enough to clear P1 — staleness alone can no longer drag a
+    // Highest issue down to P2.
+    const result = scoreIssue(
+      makeIssue({
+        priority: { name: 'Highest' },
+        issuetype: { name: 'Story' },
+        created: new Date(Date.now() - 1264 * 86400000).toISOString(),
+        updated: new Date(Date.now() - 90 * 86400000).toISOString(),
+        comment: { total: 1 },
+        issuelinks: [{}],
+      }),
+    );
+    assert.ok(result.score >= 60, `stale Highest scored ${result.score}, expected >= 60`);
+    assert.equal(result.band, 'P1-High');
+    assert.ok(
+      result.reasons.some((r) => r.includes('Priority "Highest"') && r.includes('45')),
+      `expected a Highest priority reason: ${result.reasons.join(' | ')}`,
+    );
+  });
+
+  it('Critical maps like Highest', () => {
+    const base = {
+      issuetype: { name: 'Task' },
+      created: new Date(Date.now() - 10 * 86400000).toISOString(),
+      updated: new Date().toISOString(),
+    };
+    const critical = scoreIssue(makeIssue({ priority: { name: 'Critical' }, ...base }));
+    const highest = scoreIssue(makeIssue({ priority: { name: 'Highest' }, ...base }));
+    assert.equal(critical.score, highest.score, `Critical ${critical.score} should equal Highest ${highest.score}`);
+    assert.ok(
+      critical.reasons.some((r) => r.includes('Priority "Critical"') && r.includes('45')),
+      `expected a Critical priority reason: ${critical.reasons.join(' | ')}`,
+    );
+  });
+
+  it('Lowest stays low (P3)', () => {
+    const result = scoreIssue(makeIssue({ priority: { name: 'Lowest' } }));
+    assert.ok(result.score < 40, `Lowest scored ${result.score}, expected < 40`);
+    assert.equal(result.band, 'P3-Low');
+  });
+
+  it('missing priority is still neutral 15 impact points', () => {
+    const result = scoreIssue(makeIssue({ priority: null }));
+    assert.ok(result.reasons.some((r) => r.includes('No priority set; treated as neutral.')));
+    // 15 neutral points, no type/keyword/label bonus: 15/45*35 = 11.7.
+    assert.equal(result.breakdown.impact, 11.7);
+  });
 });
 
 describe('rankAssignees', () => {
