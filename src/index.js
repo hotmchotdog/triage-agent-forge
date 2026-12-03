@@ -15,7 +15,7 @@
  */
 
 import ResolverModule from '@forge/resolver';
-import { fetchIssue, searchIssues, searchConfluencePages } from './context.js';
+import { fetchIssue, searchIssues, searchConfluencePages, gatherJiraEvidence } from './context.js';
 import { scoreIssue as computeScore, rankAssignees } from './scoring.js';
 
 // @forge/resolver 2.x is a CommonJS package (exports.default = Resolver)
@@ -40,6 +40,14 @@ function errorResult(error) {
 // --- get-issue-context ----------------------------------------------------
 // One call that gathers everything the agent needs to triage an issue:
 // the issue itself, related Confluence pages, and team context.
+//
+// Fallback chain (2026-12-03): Confluence CQL search first; when it
+// contributes nothing — error OR zero results — the tool falls back
+// to Jira-side evidence (description, comments, linked issues,
+// subtasks, plus a JQL text search for related issues) instead of
+// returning an empty context. The response always says which sources
+// contributed (`contextSources`) and why Confluence is absent
+// (`confluenceError`), so a broken search is visible, not silent.
 export async function getIssueContext(payload, preFetchedIssue = null) {
   try {
     const issueKey = requireIssueKey(payload);
@@ -48,12 +56,48 @@ export async function getIssueContext(payload, preFetchedIssue = null) {
     const issue = preFetchedIssue ?? (await fetchIssue(issueKey));
     const summary = issue?.fields?.summary || '';
     const keywords = summary.split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
-    let confluencePages = [];
+    // searchConfluencePages never throws for a failed search — it
+    // reports the failure in `error`. Only an unexpected bug throws,
+    // and that degrades to an empty Confluence result below.
+    let confluence = { pages: [], source: null, error: null };
     try {
-      confluencePages = keywords ? await searchConfluencePages(keywords) : [];
+      confluence = keywords ? await searchConfluencePages(keywords) : { pages: [], source: null, error: 'no search keywords' };
     } catch (error) {
-      confluencePages = [];
+      confluence = { pages: [], source: null, error: String(error?.message || error) };
     }
+    // Jira-side evidence is built from the already-fetched issue
+    // (free). The extra JQL related-issues search only runs when
+    // Confluence contributed nothing.
+    const jiraEvidence = await gatherJiraEvidence(issue, keywords, {
+      includeRelated: confluence.pages.length === 0,
+    });
+
+    const contextSources = [];
+    if (confluence.pages.length > 0) contextSources.push(`confluence:${confluence.source}`);
+    if (jiraEvidence.descriptionText) contextSources.push('jira:description');
+    if (jiraEvidence.comments.length > 0) contextSources.push('jira:comments');
+    if (jiraEvidence.linkedIssues.length > 0) contextSources.push('jira:linked-issues');
+    if (jiraEvidence.subtasks.length > 0) contextSources.push('jira:subtasks');
+    if (jiraEvidence.relatedIssues.length > 0) contextSources.push('jira:related-issues');
+
+    let contextNote;
+    if (confluence.pages.length > 0) {
+      contextNote = `Found ${confluence.pages.length} Confluence page(s) via ${confluence.source}.`;
+    } else if (contextSources.length > 0) {
+      const bits = [];
+      if (jiraEvidence.descriptionText) bits.push('description');
+      if (jiraEvidence.comments.length > 0) bits.push(`${jiraEvidence.comments.length} comment(s)`);
+      if (jiraEvidence.linkedIssues.length > 0) bits.push(`${jiraEvidence.linkedIssues.length} linked issue(s)`);
+      if (jiraEvidence.subtasks.length > 0) bits.push(`${jiraEvidence.subtasks.length} subtask(s)`);
+      if (jiraEvidence.relatedIssues.length > 0) bits.push(`${jiraEvidence.relatedIssues.length} related issue(s)`);
+      contextNote =
+        `No Confluence pages found (${confluence.error || 'no pages matched'}); ` +
+        `fell back to Jira-side evidence: ${bits.join(', ')}.`;
+    } else {
+      contextNote =
+        `No Confluence pages found (${confluence.error || 'no pages matched'}) and no Jira-side evidence on this issue.`;
+    }
+
     return {
       issueKey,
       summary,
@@ -66,7 +110,12 @@ export async function getIssueContext(payload, preFetchedIssue = null) {
       created: issue?.fields?.created || null,
       updated: issue?.fields?.updated || null,
       description: issue?.fields?.description || null,
-      confluencePages,
+      confluencePages: confluence.pages,
+      confluenceSource: confluence.source,
+      confluenceError: confluence.error,
+      jiraEvidence,
+      contextSources,
+      contextNote,
       teamworkGraph: { note: 'Teamwork Graph team lookup is wired in Phase 2 with a curated query saved in Query Builder (see PLAN.md).' },
     };
   } catch (error) {
@@ -156,13 +205,22 @@ export async function draftFixPlan(payload) {
     const linkedCode = (context.confluencePages || []).length > 0
       ? context.confluencePages.map((p) => p.title)
       : [];
+    const relatedIssues = (context.jiraEvidence?.relatedIssues || []).map((r) => ({
+      key: r.key,
+      summary: r.summary,
+    }));
     return {
       issueKey,
       priorityBand: score.band,
       score: score.score,
       summary: context.summary,
       likelyAreas: context.components.length > 0 ? context.components : ['Not determinable from the issue — no components set.'],
-      relatedDocs: linkedCode.length > 0 ? linkedCode : ['No related Confluence page found.'],
+      relatedDocs: linkedCode.length > 0
+        ? linkedCode
+        : relatedIssues.length > 0
+          ? ['No related Confluence page found. See relatedIssues for similar Jira issues.']
+          : ['No related Confluence page found.'],
+      relatedIssues,
       steps: [
         'Reproduce the issue and capture the failing behaviour.',
         'Narrow the cause using the related docs and linked code above.',
