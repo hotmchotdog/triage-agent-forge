@@ -53,9 +53,9 @@ const fakeApi = {
         if (confluenceHandler) return confluenceHandler(url);
         return okResponse({ results: [] });
       },
-      requestJira: async (path) => {
+      requestJira: async (path, options) => {
         const url = typeof path === 'string' ? path : path.value;
-        calls.push({ product: 'jira', url });
+        calls.push({ product: 'jira', url, body: options?.body || null });
         if (jiraHandler) return jiraHandler(url);
         return okResponse({});
       },
@@ -214,6 +214,17 @@ describe('gatherJiraEvidence', () => {
     assert.equal(evidence.relatedIssues.length, 2);
     assert.equal(evidence.relatedIssues[0].key, 'TEST-4');
     assert.ok(calls.some((c) => c.product === 'jira' && c.url.includes('/rest/api/3/search/jql')));
+  });
+
+  it('searches related issues per-word with OR, not as one phrase', async () => {
+    // JQL `text ~ "a b c"` is a phrase search and matches nothing live;
+    // the query must be `(text ~ "a" OR text ~ "b" ...)`.
+    await gatherJiraEvidence(makeIssue(), 'Login page crashes Safari', { includeRelated: true });
+    const call = calls.find((c) => c.product === 'jira' && c.url.includes('/rest/api/3/search/jql'));
+    assert.ok(call, 'expected a JQL search call');
+    const jql = JSON.parse(call.body).jql;
+    assert.ok(jql.includes('text ~ "Login" OR text ~ "page" OR text ~ "crashes"'), `unexpected JQL: ${jql}`);
+    assert.ok(!jql.includes('text ~ "Login page crashes Safari"'), `phrase search slipped back in: ${jql}`);
   });
 
   it('degrades to an empty related list when the JQL search fails', async () => {

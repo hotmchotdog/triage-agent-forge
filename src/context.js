@@ -232,19 +232,30 @@ export async function gatherJiraEvidence(issue, keywords, { includeRelated = fal
   const projectKey = issue?.fields?.project?.key;
   const issueKey = issue?.key;
   if (includeRelated && keywords && projectKey && issueKey) {
-    try {
-      const data = await searchIssues(
-        `text ~ "${String(keywords).replace(/["\\\n\r]/g, ' ')}" AND project = "${projectKey}" AND key != "${issueKey}" ORDER BY updated DESC`,
-        5,
-      );
-      relatedIssues = (data.issues || []).map((i) => ({
-        key: i.key,
-        summary: i?.fields?.summary || null,
-        status: i?.fields?.status?.name || null,
-        priority: i?.fields?.priority?.name || null,
-      }));
-    } catch {
-      relatedIssues = [];
+    // JQL `text ~ "a b c"` is a PHRASE search — the whole multi-word
+    // string matches almost nothing live (2026-12-04: related came back
+    // empty for SCRUM-4). Search per-word with OR instead.
+    const terms = String(keywords)
+      .split(/\s+/)
+      .filter((w) => w.length > 3)
+      .slice(0, 3)
+      .map((t) => t.replace(/["\\\n\r]/g, ' '));
+    if (terms.length > 0) {
+      try {
+        const textClause = terms.map((t) => `text ~ "${t}"`).join(' OR ');
+        const data = await searchIssues(
+          `(${textClause}) AND project = "${projectKey}" AND key != "${issueKey}" ORDER BY updated DESC`,
+          5,
+        );
+        relatedIssues = (data.issues || []).map((i) => ({
+          key: i.key,
+          summary: i?.fields?.summary || null,
+          status: i?.fields?.status?.name || null,
+          priority: i?.fields?.priority?.name || null,
+        }));
+      } catch {
+        relatedIssues = [];
+      }
     }
   }
   return { descriptionText, comments, linkedIssues, subtasks, relatedIssues };
