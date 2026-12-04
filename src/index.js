@@ -53,7 +53,18 @@ export async function getIssueContext(payload, preFetchedIssue = null) {
     const issueKey = requireIssueKey(payload);
     // draftFixPlan already fetched the issue — reuse it instead of a
     // second identical GET (the panel + Rovo call this on every triage).
-    const issue = preFetchedIssue ?? (await fetchIssue(issueKey));
+    // BUT the Forge runtime invokes action functions as fn(payload,
+    // context), so a direct action/MCP call passes the invocation
+    // context as the second argument: truthy, but with no `fields`.
+    // Only reuse the second argument when it actually looks like a
+    // fetched Jira issue; otherwise fetch. (2026-12-04: live MCP calls
+    // returned an empty summary/labels/evidence because the invocation
+    // context was mistaken for the issue.)
+    const looksLikeIssue = (v) =>
+      v && typeof v === 'object' && v.fields && typeof v.fields === 'object';
+    const issue = looksLikeIssue(preFetchedIssue)
+      ? preFetchedIssue
+      : await fetchIssue(issueKey);
     const summary = issue?.fields?.summary || '';
     const keywords = summary.split(/\s+/).filter((w) => w.length > 3).slice(0, 5).join(' ');
     // searchConfluencePages never throws for a failed search — it

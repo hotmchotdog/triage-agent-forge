@@ -288,6 +288,32 @@ describe('getIssueContext fallback chain', () => {
   });
 });
 
+describe('getIssueContext second argument (direct action invocation)', () => {
+  it('ignores the Forge invocation context passed as second argument and fetches the issue', async () => {
+    // The Forge runtime calls action functions as fn(payload, context);
+    // a direct MCP/Rovo call therefore passes a truthy invocation
+    // context object (no `fields`) as the second argument. It must not
+    // be mistaken for a pre-fetched issue (2026-12-04 live bug: empty
+    // summary, labels and evidence on every MCP call).
+    const fakeForgeContext = {
+      installContext: 'ari:cloud:ecosystem::installation/abc',
+      principal: { accountId: '712020:abc' },
+      appId: '7c792d8e-e333-42cd-970f-6f6da42147e0',
+    };
+    const result = await getIssueContext({ issueKey: 'TEST-1' }, fakeForgeContext);
+    assert.equal(result.summary, 'Login page crashes on Safari');
+    assert.deepEqual(result.labels, ['web']);
+    assert.ok(result.jiraEvidence.descriptionText.includes('blank page'));
+    assert.ok(calls.some((c) => c.product === 'jira' && c.url.includes('/rest/api/3/issue/TEST-1')));
+  });
+
+  it('fetches the issue when called with no second argument', async () => {
+    const result = await getIssueContext({ issueKey: 'TEST-1' });
+    assert.equal(result.summary, 'Login page crashes on Safari');
+    assert.ok(calls.some((c) => c.product === 'jira' && c.url.includes('/rest/api/3/issue/TEST-1')));
+  });
+});
+
 describe('draftFixPlan with the fallback chain', () => {
   it('lists related Jira issues when no Confluence pages exist', async () => {
     confluenceHandler = () => {
