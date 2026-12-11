@@ -261,33 +261,6 @@ export async function gatherJiraEvidence(issue, keywords, { includeRelated = fal
   return { descriptionText, comments, linkedIssues, subtasks, relatedIssues };
 }
 
-// Query Teamwork Graph with a caller-supplied GraphQL string.
-// The caller MUST pass a curated query or a persisted Cypher query
-// created in Query Builder
-// (https://teamwork-graph.atlassian.com/query-builder).
-// Returns { data, errors } or { data: null, errors } on failure —
-// Teamwork Graph is best-effort context, never a hard failure.
-//
-// STATUS (2026-11-28): DEAD CODE — nothing in src/index.js calls this
-// (getIssueContext returns a static note instead). The `echo` query in
-// testTeamworkGraphConnection() below has never executed anywhere.
-// Do NOT claim Teamwork Graph is verified: it needs a curated query
-// saved in Query Builder plus a Rovo-trial run to verify end to end.
-export async function queryTeamworkGraph(graphqlQuery, variables = {}) {
-  try {
-    const result = await api.asUser().requestTeamworkGraph(graphqlQuery, variables);
-    return result || { data: null, errors: [{ message: 'Empty Teamwork Graph response.' }] };
-  } catch (error) {
-    return { data: null, errors: [{ message: String(error?.message || error) }] };
-  }
-}
-
-// Connectivity check for Teamwork Graph (official tutorial's `echo`
-// query pattern). Use this in smoke tests before wiring real queries.
-export async function testTeamworkGraphConnection() {
-  return queryTeamworkGraph(`query { echo(message: "triage-agent") }`);
-}
-
 // How busy is one user right now? Counts their open issues via JQL.
 export async function countOpenIssuesForUser(accountId) {
   const data = await searchIssues(`assignee = "${accountId}" AND statusCategory != Done`, 50);

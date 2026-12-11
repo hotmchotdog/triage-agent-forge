@@ -127,7 +127,6 @@ export async function getIssueContext(payload, preFetchedIssue = null) {
       jiraEvidence,
       contextSources,
       contextNote,
-      teamworkGraph: { note: 'Teamwork Graph team lookup is wired in Phase 2 with a curated query saved in Query Builder (see PLAN.md).' },
     };
   } catch (error) {
     return errorResult(error);
